@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASL Fingerspelling Reader and Tutor</title>
+<meta name="description" content="Read and practise ASL fingerspelling with your webcam. All video processing happens in your browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤟</text></svg>">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #eef1f6;
+    --panel: #ffffff;
+    --ink: #11151f;
+    --muted: #4b5468;
+    --line: #c3cad8;
+    --control-line: #6f7a91;
+    --accent: #1c49c9;
+    --accent-ink: #ffffff;
+    --accent-soft: #e2e9ff;
+    --good: #0c6b3d;
+    --good-soft: #d9f3e4;
+    --warn: #7a4a00;
+    --warn-soft: #ffefcc;
+    --bad: #a81c1c;
+    --bad-soft: #ffe3e1;
+    --track: #d9deea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0e1118;
+      --panel: #181d28;
+      --ink: #f2f4f9;
+      --muted: #b0b9cc;
+      --line: #353d4f;
+      --control-line: #8290aa;
+      --accent: #9db7ff;
+      --accent-ink: #0b1230;
+      --accent-soft: #24315c;
+      --good: #7fe0ab;
+      --good-soft: #123a27;
+      --warn: #ffd27a;
+      --warn-soft: #3f2e0c;
+      --bad: #ffaaa3;
+      --bad-soft: #481a1a;
+      --track: #343c4e;
+    }
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 1.375rem; line-height: 1.25; letter-spacing: -0.01em; }
+  h2 { font-size: 1.125rem; line-height: 1.3; }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+
+  /* ---------- Page frame ---------- */
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 1rem; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: .5rem 1rem; margin-bottom: 1rem;
+  }
+  main {
+    display: grid; gap: 1rem; align-items: start;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; min-width: 0;
+  }
+  footer { margin-top: 1rem; color: var(--muted); font-size: .9375rem; display: grid; gap: .25rem; max-width: 75ch; }
+  footer strong { color: var(--ink); }
+
+  /* ---------- Status badge ---------- */
+  .badge {
+    display: inline-flex; align-items: center; gap: .5rem;
+    padding: .3rem .8rem; border-radius: 999px;
+    font-weight: 650; font-size: .9375rem;
+    background: var(--warn-soft); color: var(--warn);
+  }
+  .badge::before { content: ""; width: .65rem; height: .65rem; border-radius: 50%; background: currentColor; }
+  .badge[data-tone="good"] { background: var(--good-soft); color: var(--good); }
+  .badge[data-tone="bad"] { background: var(--bad-soft); color: var(--bad); }
+
+  /* ---------- Buttons and fields ---------- */
+  button, select, textarea, input { font: inherit; color: inherit; }
+  button {
+    min-height: 44px; padding: .5rem 1rem; border-radius: 8px;
+    border: 1px solid var(--control-line); background: var(--panel);
+    font-weight: 600; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent-soft); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.12); }
+  button.danger { color: var(--bad); border-color: currentColor; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+  /* ---------- Camera ---------- */
+  .camera { overflow: hidden; }
+  .stage { position: relative; background: #05070c; display: grid; place-items: center; min-height: 200px; }
+  .stage canvas { display: block; width: 100%; height: auto; max-height: 64vh; object-fit: contain; }
+  .overlay {
+    position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+    gap: .75rem; padding: 1.5rem; text-align: center; color: #fff; background: rgb(5 7 12 / .88);
+  }
+  .overlay p { max-width: 44ch; }
+  .overlay button { background: #fff; color: #11151f; border-color: #fff; }
+  .overlay button:hover:not(:disabled) { background: #dfe6fb; }
+  .rec {
+    position: absolute; top: .75rem; left: .75rem; padding: .25rem .7rem; border-radius: 999px;
+    background: #b3151b; color: #fff; font-weight: 700; font-size: .9375rem;
+  }
+
+  .readout { display: flex; align-items: center; gap: 1rem; padding: 1rem; }
+  .ring {
+    --p: 0; flex: none; width: 96px; height: 96px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: conic-gradient(var(--accent) calc(var(--p) * 1turn), var(--track) 0);
+  }
+  .ring.done { background: var(--good); }
+  .ring span {
+    width: 78px; height: 78px; border-radius: 50%; background: var(--panel);
+    display: grid; place-items: center; font-size: 2.75rem; font-weight: 800; line-height: 1;
+  }
+  .ring.unsure span { color: var(--muted); font-weight: 500; }
+  .readout-text { min-width: 0; flex: 1; }
+  .readout-text .conf { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .readout-text .msg { color: var(--muted); min-height: 3em; }
+
+  .camera-tools {
+    display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; justify-content: space-between;
+    padding: .75rem 1rem; border-top: 1px solid var(--line);
+  }
+  .slider { display: flex; align-items: center; gap: .25rem .75rem; font-size: .9375rem; }
+  .slider input { accent-color: var(--accent); width: 120px; min-width: 0; min-height: 28px; }
+  .slider output { font-variant-numeric: tabular-nums; font-weight: 650; min-width: 3.5ch; }
+
+  /* ---------- Tabs ---------- */
+  .tabs { display: flex; border-bottom: 1px solid var(--line); padding: 0 .5rem; }
+  .tabs button {
+    flex: 1; border: 0; border-radius: 0; background: none; padding: .75rem .25rem;
+    border-bottom: 3px solid transparent; color: var(--muted);
+  }
+  .tabs button:hover:not(:disabled) { background: none; color: var(--ink); }
+  .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+  .tabs button:focus-visible { outline-offset: -3px; }
+  .tabpanel { padding: 1.25rem; display: grid; gap: 1rem; }
+  .tabpanel:focus-visible { outline-offset: -3px; }
+  .hint { color: var(--muted); }
+
+  .notice {
+    padding: .75rem 1rem; border-radius: 8px; background: var(--warn-soft); color: var(--ink);
+    display: grid; gap: .6rem; justify-items: start;
+  }
+
+  /* ---------- Translate ---------- */
+  textarea {
+    width: 100%; min-height: 9rem; resize: vertical; padding: .75rem;
+    border: 1px solid var(--control-line); border-radius: 8px; background: var(--panel);
+    font-size: 1.5rem; line-height: 1.4; letter-spacing: .03em;
+  }
+
+  textarea::placeholder { color: var(--muted); opacity: 1; }
+
+  /* ---------- Practice ---------- */
+  .seg { display: inline-flex; border: 1px solid var(--control-line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: none; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+  .seg button:focus-visible { outline-offset: -4px; }
+  .target { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: center; padding: .5rem 0; }
+  .target span {
+    min-width: 1.5em; padding: .1em .2em; text-align: center; border-radius: 10px;
+    font-size: clamp(2rem, 7vw, 3.25rem); font-weight: 800; line-height: 1.25;
+    border: 2px solid var(--line); color: var(--muted);
+  }
+  .target.single span { font-size: 6rem; line-height: 1.15; }
+  .target .current { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+  .target .ok { border-color: var(--good); color: var(--good); background: var(--good-soft); }
+  .handshape { display: grid; gap: .25rem; }
+  .handshape p { max-width: 60ch; }
+  .spread { justify-content: space-between; }
+
+  /* ---------- Train ---------- */
+  .letters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .4rem; }
+  .letters button {
+    display: grid; justify-items: center; gap: 0; padding: .35rem 0; line-height: 1.2;
+    font-size: 1.25rem; font-weight: 750;
+  }
+  .letters small { font-size: .8125rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .letters .has { background: var(--good-soft); border-color: var(--good); }
+  .letters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .letters button[aria-pressed="true"] small { color: inherit; }
+  #record { width: 100%; min-height: 60px; font-size: 1.0625rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #record.on { background: #b3151b; border-color: #b3151b; color: #fff; }
+
+  dialog {
+    border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink);
+    padding: 1.25rem; max-width: min(28rem, calc(100vw - 2rem));
+  }
+  dialog::backdrop { background: rgb(5 7 12 / .6); }
+  dialog form { display: grid; gap: 1rem; }
+
+  @media (max-width: 860px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    .stage canvas { max-height: 42vh; }
+    .wrap { padding: .75rem; }
+    .ring { width: 76px; height: 76px; }
+    .ring span { width: 60px; height: 60px; font-size: 2.1rem; }
+    .tabpanel { padding: 1rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>ASL Fingerspelling Reader and Tutor</h1>
+    <span class="badge" id="status" data-tone="wait">Loading AI Model...</span>
+  </header>
+
+  <main>
+    <section class="panel camera" aria-label="Camera">
+      <div class="stage">
+        <canvas id="canvas" width="640" height="480" role="img" aria-label="Mirrored webcam view with hand skeleton"></canvas>
+        <div class="rec" id="recBadge" hidden></div>
+        <div class="overlay" id="overlay">
+          <p id="overlayText">Allow camera access when your browser asks.</p>
+          <button type="button" id="overlayBtn" hidden></button>
+        </div>
+      </div>
+
+      <div class="readout">
+        <div class="ring" id="ring" aria-hidden="true"><span id="ringLetter">–</span></div>
+        <div class="readout-text">
+          <p class="conf" id="conf">No prediction</p>
+          <p class="msg" id="msg"></p>
+        </div>
+      </div>
+
+      <div class="camera-tools">
+        <div class="slider">
+          <label for="threshold">Minimum confidence</label>
+          <input type="range" id="threshold" min="40" max="95" step="5" value="70">
+          <output id="thresholdOut" for="threshold">70%</output>
+        </div>
+        <button type="button" id="camToggle">Turn camera off</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Modes">
+      <div class="tabs" role="tablist" aria-label="Mode">
+        <button type="button" role="tab" id="tab-translate" aria-controls="panel-translate" aria-selected="true">Translate</button>
+        <button type="button" role="tab" id="tab-practice" aria-controls="panel-practice" aria-selected="false" tabindex="-1">Practice</button>
+        <button type="button" role="tab" id="tab-train" aria-controls="panel-train" aria-selected="false" tabindex="-1">Train</button>
+      </div>
+
+      <!-- Live Translator -->
+      <div class="tabpanel" role="tabpanel" id="panel-translate" aria-labelledby="tab-translate" tabindex="0">
+        <div class="notice" id="translateNotice">
+          <p id="translateNoticeText"></p>
+          <button type="button" class="primary" id="goTrain">Record signs</button>
+        </div>
+        <h2 id="outputLabel">Your text</h2>
+        <textarea id="output" aria-labelledby="outputLabel" spellcheck="false" autocomplete="off" placeholder="Hold a sign for 1 second to add its letter"></textarea>
+        <div class="row">
+          <button type="button" id="btnSpace">Space</button>
+          <button type="button" id="btnBack">Backspace</button>
+          <button type="button" id="btnClear">Clear</button>
+          <button type="button" id="btnSpeak" class="primary">Speak</button>
+        </div>
+        <p class="hint">For a double letter, relax or lower your hand briefly, then sign it again.</p>
+      </div>
+
+      <!-- Practice / Tutor -->
+      <div class="tabpanel" role="tabpanel" id="panel-practice" aria-labelledby="tab-practice" tabindex="0" hidden>
+        <div class="row spread">
+          <div class="seg" role="group" aria-label="Practice type">
+            <button type="button" id="kindLetter" aria-pressed="true">Letters</button>
+            <button type="button" id="kindWord" aria-pressed="false">Words</button>
+          </div>
+          <p>Completed: <strong id="score">0</strong></p>
+        </div>
+        <div>
+          <h2 id="promptTitle">Sign this letter</h2>
+          <div class="target single" id="target" role="img"></div>
+        </div>
+        <div class="handshape">
+          <h2 id="hintTitle"></h2>
+          <p id="hintText"></p>
+        </div>
+        <div class="notice" id="practiceNotice" hidden>
+          <p id="practiceNoticeText"></p>
+          <button type="button" id="goTrainTarget"></button>
+        </div>
+        <div class="row"><button type="button" id="btnSkip">Skip</button></div>
+      </div>
+
+      <!-- Train / Record -->
+      <div class="tabpanel" role="tabpanel" id="panel-train" aria-labelledby="tab-train" tabindex="0" hidden>
+        <div>
+          <h2>Pick a letter</h2>
+          <p class="hint">The number is how many frames you have recorded. J and Z are left out because they need movement.</p>
+        </div>
+        <div class="letters" id="letters" role="group" aria-label="Letters"></div>
+        <div class="handshape">
+          <h2 id="trainTitle"></h2>
+          <p id="trainHint"></p>
+        </div>
+        <button type="button" class="primary" id="record" aria-describedby="recordHelp"></button>
+        <p class="hint" id="recordHelp">Aim for 40 or more frames per letter. Tilt your hand and move it slightly while recording so the reader sees some variety.</p>
+        <div class="row">
+          <button type="button" id="btnUndo" disabled>Undo last recording</button>
+          <button type="button" id="btnDeleteLetter" class="danger"></button>
+        </div>
+        <div>
+          <h2>Training data</h2>
+          <p class="hint" id="dataInfo"></p>
+        </div>
+        <div class="row">
+          <button type="button" id="btnExport">Export JSON</button>
+          <button type="button" id="btnImport">Import JSON</button>
+          <button type="button" id="btnDeleteAll" class="danger">Delete all</button>
+          <input type="file" id="fileInput" accept=".json,application/json" hidden>
+        </div>
+        <p id="dataMsg" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p><strong>What this tool covers:</strong> static ASL fingerspelling letters only. It does not translate conversational ASL, which has its own grammar, vocabulary, facial expression and movement.</p>
+    <p>Your video is processed in this browser and is never uploaded. Training data stays in this browser unless you export it.</p>
+  </footer>
+</div>
+
+<dialog id="importDialog" aria-labelledby="importTitle">
+  <form method="dialog">
+    <h2 id="importTitle">Import training data</h2>
+    <p id="importText"></p>
+    <div class="row">
+      <button value="merge" class="primary">Add to mine</button>
+      <button value="replace" class="danger">Replace mine</button>
+      <button value="cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="sr-only" id="announcer" aria-live="polite"></div>
+<video id="video" class="sr-only" playsinline muted aria-hidden="true" tabindex="-1"></video>
+
+<script type="module">
+/* ============================================================
+   Configuration
+   ============================================================ */
+const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const LETTERS = [...'ABCDEFGHIKLMNOPQRSTUVWXY'];   // J and Z need motion
+const FEATURES = 63;            // 21 landmarks x (x, y, z)
+const K = 5;                    // neighbours that vote
+const NEAR = 0.5;               // at or below this distance a match counts fully
+const FAR = 1.2;                // at or beyond this distance it counts for nothing
+const HOLD_MS = 1000;           // time a sign must be held
+const GRACE_MS = 250;           // flicker shorter than this does not break a hold
+const VOTE_MS = 250;            // window used to smooth predictions
+const MAX_PER_LETTER = 200;     // keeps the data set inside localStorage limits
+const RECORD_GAP_MS = 60;       // about 16 recorded frames per second
+const DATA_KEY = 'asl-reader.dataset.v1';
+const THRESHOLD_KEY = 'asl-reader.threshold';
+const DATA_FORMAT = 'asl-fingerspelling-knn';
+
+const HINTS = {
+  A: 'Make a fist with your palm facing out. Rest your thumb straight up against the side of your index finger.',
+  B: 'Hold four fingers straight up and together, palm facing out. Fold your thumb across your palm.',
+  C: 'Curve your fingers and thumb into the shape of a letter C, as if holding a cup.',
+  D: 'Point your index finger straight up. Touch the tips of your other fingers to your thumb to make a circle.',
+  E: 'Curl all four fingers down so the fingertips rest near your thumb, which is tucked across your palm.',
+  F: 'Touch your index fingertip to your thumb to make a circle. Spread the other three fingers upward.',
+  G: 'Point your index finger sideways with your thumb parallel to it, as if showing a small gap. Close the other fingers.',
+  H: 'Point your index and middle fingers sideways, held together. Close the other fingers and tuck your thumb.',
+  I: 'Make a fist and raise only your pinky. Fold your thumb across the front of the other fingers.',
+  K: 'Point your index finger up and angle your middle finger forward. Place your thumb between them, touching the middle finger.',
+  L: 'Point your index finger up and your thumb out to the side to make an L. Close the other fingers.',
+  M: 'Make a fist with your thumb tucked under your first three fingers, so three knuckles sit over it.',
+  N: 'Make a fist with your thumb tucked under your first two fingers, so two knuckles sit over it.',
+  O: 'Curve all your fingers to meet the tip of your thumb, making a round O.',
+  P: 'Make the K handshape, then tip your wrist so your index finger points out and your middle finger points down.',
+  Q: 'Make the G handshape, then tip your wrist so your index finger and thumb both point down.',
+  R: 'Raise your index and middle fingers and cross them. Close the other fingers under your thumb.',
+  S: 'Make a fist with your thumb folded across the front of your fingers.',
+  T: 'Make a fist with your thumb tucked between your index and middle fingers.',
+  U: 'Raise your index and middle fingers straight up, held together. Hold the other fingers down with your thumb.',
+  V: 'Raise your index and middle fingers and spread them into a V. Hold the other fingers down with your thumb.',
+  W: 'Raise and spread your index, middle and ring fingers. Hold your pinky down with your thumb.',
+  X: 'Make a fist, then raise your index finger and bend it into a hook.',
+  Y: 'Stretch out your thumb and pinky. Fold the three middle fingers into your palm.'
+};
+
+// No word uses J or Z.
+const WORDS = ['CAT', 'DOG', 'SUN', 'HAT', 'BED', 'CUP', 'FISH', 'BIRD', 'TREE', 'BOOK', 'MILK', 'LOVE',
+  'HOME', 'STAR', 'FROG', 'DUCK', 'RAIN', 'SNOW', 'PLAY', 'BLUE', 'HELLO', 'WATER', 'HAPPY', 'QUIET',
+  'VAN', 'FOX', 'YES', 'NO', 'GO', 'HI', 'BAD', 'CAB', 'DAD', 'BEE', 'FACE', 'CAFE', 'IVY', 'LAB', 'BALL', 'SIX'];
+
+/* ============================================================
+   Coordinate normalisation
+   ============================================================ */
+/**
+ * Turns 21 landmarks into a feature vector that does not depend on where the
+ * hand is, how far away it is, or which hand it is.
+ * MediaPipe gives x and z as fractions of image width and y as a fraction of
+ * image height, so x and z are multiplied by the aspect ratio first. Without
+ * that, the same handshape would look different on a 4:3 and a 16:9 camera.
+ */
+function normalize(landmarks, aspect, flipX) {
+  const wrist = landmarks[0];
+  const out = new Float32Array(FEATURES);
+  let max = 0;
+  for (let i = 0; i < 21; i++) {
+    const x = (landmarks[i].x - wrist.x) * aspect * (flipX ? -1 : 1);
+    const y = landmarks[i].y - wrist.y;
+    const z = (landmarks[i].z - wrist.z) * aspect;
+    out[i * 3] = x;
+    out[i * 3 + 1] = y;
+    out[i * 3 + 2] = z;
+    max = Math.max(max, Math.hypot(x, y, z));
+  }
+  if (!(max > 0)) return null;
+  // Rounded to 3 decimals so saved and live data are identical and compact.
+  for (let i = 0; i < FEATURES; i++) out[i] = Math.round(out[i] / max * 1000) / 1000;
+  return out;
+}
+
+/* ============================================================
+   k-nearest neighbours
+   ============================================================ */
+class KNN {
+  constructor() { this.samples = new Map(LETTERS.map(l => [l, []])); }
+
+  count(letter) { return this.samples.get(letter).length; }
+  get total() { return LETTERS.reduce((n, l) => n + this.count(l), 0); }
+  get trained() { return LETTERS.filter(l => this.count(l) > 0); }
+
+  add(letter, vector) {
+    const list = this.samples.get(letter);
+    if (list.length >= MAX_PER_LETTER) return false;
+    list.push(vector);
+    return true;
+  }
+  clear(letter) {
+    for (const l of letter ? [letter] : LETTERS) this.samples.set(l, []);
+  }
+
+  /** Returns { letter, confidence } or null when there is nothing to compare with. */
+  predict(vector) {
+    const best = [];   // ascending by squared distance, at most K entries
+    for (const [letter, list] of this.samples) {
+      for (const sample of list) {
+        const limit = best.length < K ? Infinity : best[best.length - 1].d2;
+        let d2 = 0;
+        for (let i = 0; i < FEATURES && d2 < limit; i++) {
+          const diff = vector[i] - sample[i];
+          d2 += diff * diff;
+        }
+        if (d2 >= limit) continue;
+        let at = best.length;
+        while (at > 0 && best[at - 1].d2 > d2) at--;
+        best.splice(at, 0, { letter, d2 });
+        if (best.length > K) best.pop();
+      }
+    }
+    if (!best.length) return null;
+
+    // Closer neighbours get a larger vote.
+    const votes = new Map();
+    let totalWeight = 0;
+    for (const n of best) {
+      const w = 1 / (Math.sqrt(n.d2) + 0.05);
+      votes.set(n.letter, (votes.get(n.letter) || 0) + w);
+      totalWeight += w;
+    }
+    let letter = null, weight = 0;
+    for (const [l, w] of votes) if (w > weight) { letter = l; weight = w; }
+
+    // A unanimous vote means little if every neighbour is far away, so scale
+    // the vote share by how close the winning letter's nearest sample is.
+    const nearest = Math.sqrt(best.find(n => n.letter === letter).d2);
+    const closeness = Math.min(1, Math.max(0, (FAR - nearest) / (FAR - NEAR)));
+    return { letter, confidence: weight / totalWeight * closeness };
+  }
+
+  toJSON() {
+    const samples = {};
+    for (const l of this.trained) {
+      samples[l] = this.samples.get(l).map(v => Array.from(v, n => Math.round(n * 1000) / 1000));
+    }
+    return { format: DATA_FORMAT, version: 1, features: FEATURES, samples };
+  }
+}
+
+/** Validates untrusted JSON. Returns { samples: [[letter, vector]], rejected }. */
+function parseDataset(json) {
+  if (!json || typeof json !== 'object' || json.format !== DATA_FORMAT || json.version !== 1 ||
+      !json.samples || typeof json.samples !== 'object') {
+    throw new Error('This is not a training file exported from this app.');
+  }
+  const samples = [];
+  let rejected = 0;
+  for (const [letter, list] of Object.entries(json.samples)) {
+    if (!LETTERS.includes(letter) || !Array.isArray(list)) { rejected++; continue; }
+    for (const v of list) {
+      if (Array.isArray(v) && v.length === FEATURES && v.every(n => Number.isFinite(n) && Math.abs(n) <= 1.001)) {
+        samples.push([letter, Float32Array.from(v)]);
+      } else rejected++;
+    }
+  }
+  return { samples, rejected };
+}
+
+/* ============================================================
+   Smoothing and hold timer
+   ============================================================ */
+/** Majority vote over the last VOTE_MS of predictions. */
+class Smoother {
+  constructor() { this.items = []; }
+  reset() { this.items = []; }
+  push(prediction, now) {
+    this.items.push({ now, p: prediction });
+    // Always keep the newest few so slow devices still get a vote.
+    while (this.items.length > 3 && now - this.items[0].now > VOTE_MS) this.items.shift();
+    const tally = new Map();
+    for (const { p } of this.items) {
+      if (!p) continue;
+      const t = tally.get(p.letter) || { n: 0, sum: 0 };
+      t.n++; t.sum += p.confidence;
+      tally.set(p.letter, t);
+    }
+    let win = null;
+    for (const [letter, t] of tally) if (!win || t.n > win.n) win = { letter, n: t.n, confidence: t.sum / t.n };
+    return win && { letter: win.letter, confidence: win.confidence };
+  }
+}
+
+/** Fires once when the same letter is held for HOLD_MS, then waits for a release. */
+class HoldTimer {
+  constructor() { this.reset(); }
+  reset() {
+    this.letter = null; this.start = 0; this.seen = 0;
+    this.locked = false; this.other = null; this.last = 0;
+  }
+  /** Returns true on the frame the hold completes. */
+  update(letter, now) {
+    // A long gap (hidden tab, camera stall) must not count as holding.
+    if (this.last && now - this.last > 1000) this.reset();
+    this.last = now;
+
+    if (letter === this.letter) {
+      this.seen = now;
+      this.other = null;
+      if (letter && !this.locked && now - this.start >= HOLD_MS) { this.locked = true; return true; }
+      return false;
+    }
+    if (!this.other || this.other.letter !== letter) this.other = { letter, since: now };
+    if (this.letter === null || now - this.seen > GRACE_MS) {
+      this.letter = letter;
+      this.start = this.other.since;
+      this.seen = now;
+      this.locked = false;
+      this.other = null;
+    }
+    return false;
+  }
+  progress(now) {
+    if (!this.letter) return 0;
+    return this.locked ? 1 : Math.min(1, (now - this.start) / HOLD_MS);
+  }
+}
+
+/* ============================================================
+   State and helpers
+   ============================================================ */
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+const knn = new KNN(), smoother = new Smoother(), hold = new HoldTimer();
+
+let mode = 'translate';
+let threshold = 0.7;
+let modelState = 'loading';     // loading | ready | error
+let camState = 'waiting';       // waiting | on | off | error
+let camError = '';
+let handVisible = false;
+let landmarker = null, connections = [], delegate = 'GPU';
+
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+function announce(text) {
+  // Changing the text is what makes screen readers speak, so vary repeats.
+  $('announcer').textContent = $('announcer').textContent === text ? text + '\u00a0' : text;
+}
+
+function renderStatus() {
+  let label, tone = 'wait';
+  if (modelState === 'error') { label = 'AI Model Failed to Load'; tone = 'bad'; }
+  else if (camState === 'error') { label = 'Camera Unavailable'; tone = 'bad'; }
+  else if (modelState === 'loading') label = 'Loading AI Model...';
+  else if (camState === 'off') label = 'Camera Off';
+  else if (camState === 'waiting') label = 'Waiting for Camera...';
+  else if (!handVisible) label = 'No Hand Detected';
+  else { label = 'Ready'; tone = 'good'; }
+  setText($('status'), label);
+  $('status').dataset.tone = tone;
+
+  let text = '', button = '';
+  if (modelState === 'error') {
+    text = 'The hand tracking model could not be loaded. Check your internet connection, then reload. Your training data is saved.';
+    button = 'Reload page';
+  } else if (camState === 'error') { text = camError; button = 'Try again'; }
+  else if (camState === 'off') { text = 'The camera is off.'; button = 'Turn camera on'; }
+  else if (camState === 'waiting') text = 'Allow camera access when your browser asks.';
+  $('overlay').hidden = !text;
+  setText($('overlayText'), text);
+  $('overlayBtn').hidden = !button;
+  setText($('overlayBtn'), button);
+  $('camToggle').disabled = camState !== 'on';
+}
+
+/* ============================================================
+   Hand tracking model
+   ============================================================ */
+async function createLandmarker(which) {
+  const { FilesetResolver, HandLandmarker } = await import(`${MP_BASE}/vision_bundle.mjs`);
+  const files = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+  connections = HandLandmarker.HAND_CONNECTIONS;
+  return HandLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate: which },
+    runningMode: 'VIDEO',
+    numHands: 1
+  });
+}
+
+async function loadModel() {
+  modelState = 'loading';
+  renderStatus();
+  try {
+    try {
+      landmarker = await createLandmarker(delegate);
+    } catch (err) {
+      if (delegate === 'CPU') throw err;
+      console.warn('GPU hand tracking is unavailable, using the CPU.', err);
+      delegate = 'CPU';
+      landmarker = await createLandmarker(delegate);
+    }
+    modelState = 'ready';
+    announce('Hand tracking is ready.');
+  } catch (err) {
+    console.error('Model load failed', err);
+    modelState = 'error';
+    announce('The hand tracking model failed to load.');
+  }
+  renderStatus();
+}
+
+/* ============================================================
+   Camera
+   ============================================================ */
+const CAMERA_ERRORS = {
+  NotAllowedError: 'Camera access is blocked. Allow the camera for this page in your browser\'s site settings, then try again.',
+  NotFoundError: 'No camera was found. Connect one, then try again.',
+  NotReadableError: 'The camera is in use by another app. Close that app, then try again.'
+};
+let camRequest = 0;
+
+function failCamera(message) {
+  camState = 'error';
+  camError = message;
+  handLost();
+  renderStatus();
+  announce(message);
+}
+
+async function startCamera() {
+  const request = ++camRequest;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return failCamera('Browsers only allow the camera on https:// or localhost. Serve this file from localhost and open it there.');
+  }
+  camState = 'waiting';
+  renderStatus();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false
+    });
+    if (request !== camRequest) { stream.getTracks().forEach(t => t.stop()); return; }
+    video.srcObject = stream;
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (video.srcObject === stream) { releaseCamera(); failCamera('The camera was disconnected. Reconnect it, then try again.'); }
+    });
+    await video.play();
+    if (request !== camRequest) return;
+    camState = 'on';
+    renderStatus();
+  } catch (err) {
+    if (request !== camRequest) return;
+    console.error('Camera failed', err);
+    releaseCamera();
+    failCamera(CAMERA_ERRORS[err.name] || `The camera could not start (${err.name}). Try again.`);
+  }
+}
+
+function releaseCamera() {
+  video.srcObject?.getTracks().forEach(t => t.stop());
+  video.srcObject = null;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function stopCamera() {
+  camRequest++;
+  stopRecording();
+  releaseCamera();
+  camState = 'off';
+  handLost();
+  renderStatus();
+}
+
+/* ============================================================
+   Frame loop
+   ============================================================ */
+let lastVideoTime = -1, lastStamp = 0;
+let handSide = 0;               // running left/right score, resists one-frame mistakes
+
+function handLost() {
+  handVisible = false;
+  handSide = 0;
+  smoother.reset();
+  onPrediction(null, performance.now());
+}
+
+function drawFrame(landmarks) {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);             // mirror the video and the skeleton together
+  ctx.drawImage(video, 0, 0, w, h);
+  if (landmarks) {
+    const unit = Math.max(w, h) / 640;
+    const lines = new Path2D();
+    for (const { start, end } of connections) {
+      lines.moveTo(landmarks[start].x * w, landmarks[start].y * h);
+      lines.lineTo(landmarks[end].x * w, landmarks[end].y * h);
+    }
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#05070c'; ctx.lineWidth = 7 * unit; ctx.stroke(lines);
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3.5 * unit; ctx.stroke(lines);
+    ctx.lineWidth = 2 * unit;
+    ctx.strokeStyle = '#05070c';
+    ctx.fillStyle = '#ffffff';
+    for (const p of landmarks) {
+      ctx.beginPath();
+      ctx.arc(p.x * w, p.y * h, 4.5 * unit, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (camState !== 'on' || video.readyState < 2 || !video.videoWidth || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+
+  let landmarks = null, side = null;
+  if (modelState === 'ready') {
+    try {
+      lastStamp = Math.max(lastStamp + 1, performance.now());   // must always increase
+      const result = landmarker.detectForVideo(video, lastStamp);
+      landmarks = result.landmarks[0] || null;
+      side = (result.handedness || result.handednesses)?.[0]?.[0] || null;
+    } catch (err) {
+      console.error('Hand tracking failed', err);
+      landmarker = null;
+      if (delegate === 'GPU') { delegate = 'CPU'; loadModel(); }
+      else { modelState = 'error'; renderStatus(); }
+    }
+  }
+  drawFrame(landmarks);
+
+  if (!landmarks) {
+    if (handVisible) { handLost(); renderStatus(); }
+    else onPrediction(null, performance.now());
+    return;
+  }
+  if (!handVisible) { handVisible = true; renderStatus(); }
+
+  // Both hands are mapped onto one orientation, so either can use the same data.
+  if (side) handSide = handSide * 0.8 + (side.categoryName === 'Left' ? -1 : 1) * side.score;
+  const vector = normalize(landmarks, video.videoWidth / video.videoHeight, handSide < 0);
+  if (!vector) return;
+
+  const now = performance.now();
+  if (recording) recordFrame(vector, now);
+  onPrediction(smoother.push(knn.predict(vector), now), now);
+}
+
+/* ============================================================
+   Prediction display and hold handling
+   ============================================================ */
+function onPrediction(prediction, now) {
+  const sure = prediction && prediction.confidence >= threshold ? prediction.letter : null;
+  const target = currentTarget();
+  let progress = 0;
+
+  if (mode === 'train') {
+    hold.reset();
+  } else {
+    // In practice only the requested letter can fill the ring.
+    const candidate = mode === 'practice' && sure !== target ? null : sure;
+    if (hold.update(candidate, now)) {
+      if (mode === 'translate') {
+        appendText(sure);
+        announce(`Added ${sure}`);
+      } else practiceHit();
+    }
+    progress = hold.progress(now);
+  }
+
+  const ring = $('ring');
+  ring.style.setProperty('--p', progress.toFixed(3));
+  ring.classList.toggle('done', hold.locked);
+  ring.classList.toggle('unsure', !sure);
+  setText($('ringLetter'), prediction ? prediction.letter : '–');
+  setText($('conf'), prediction ? `${Math.round(prediction.confidence * 100)}% confidence` : 'No prediction');
+  setText($('msg'), message(prediction, sure, target));
+}
+
+function message(prediction, sure, target) {
+  if (camState !== 'on' || modelState !== 'ready') return '';
+  if (recording) return handVisible ? `Recording ${selected}.` : 'No hand in view, so nothing is being recorded.';
+  if (!handVisible) return 'Show one hand to the camera.';
+  if (!prediction) return 'No signs recorded yet. Record some in the Train tab.';
+  if (mode === 'train') return 'Live check using the samples you have so far.';
+  if (mode === 'practice') {
+    if (hold.locked) return practicePause ? 'Correct!' : 'Correct! Relax your hand, then sign the next letter.';
+    if (sure === target) return 'That\'s it. Keep holding.';
+    return sure ? `This looks like ${sure}. Adjust towards ${target}.` : `Not a clear match yet. Keep shaping ${target}.`;
+  }
+  if (hold.locked) return `Added ${hold.letter}. Relax your hand to sign it again.`;
+  return sure ? `Hold steady to add ${sure}.` : 'Not sure enough. Adjust your hand or record more samples.';
+}
+
+/* ============================================================
+   Translator
+   ============================================================ */
+const output = $('output');
+function setOutput(value) {
+  output.value = value;
+  output.scrollTop = output.scrollHeight;
+}
+const appendText = text => setOutput(output.value + text);
+
+$('btnSpace').onclick = () => appendText(' ');
+$('btnBack').onclick = () => setOutput(output.value.slice(0, -1));
+$('btnClear').onclick = () => setOutput('');
+if (!('speechSynthesis' in window)) {
+  $('btnSpeak').disabled = true;
+  $('btnSpeak').textContent = 'Speech not supported';
+}
+$('btnSpeak').onclick = () => {
+  const text = output.value.trim();
+  if (!text) return announce('There is no text to speak.');
+  speechSynthesis.cancel();
+  // Lower case, because some voices spell out words written in capitals.
+  const utterance = new SpeechSynthesisUtterance(text.toLowerCase());
+  utterance.lang = 'en-US';
+  speechSynthesis.speak(utterance);
+};
+
+/* ============================================================
+   Practice
+   ============================================================ */
+let kind = 'letter', word = 'A', position = 0, score = 0, practicePause = 0;
+
+function currentTarget() { return mode === 'practice' ? word[Math.min(position, word.length - 1)] : null; }
+
+function nextPrompt() {
+  clearTimeout(practicePause);
+  practicePause = 0;
+  const all = kind === 'letter' ? LETTERS : WORDS;
+  // Prefer prompts the reader can recognise. With too few, use the full list.
+  const known = all.filter(w => [...w].every(l => knn.count(l) > 0));
+  const pool = (known.length >= 2 ? known : all).filter(w => w !== word);
+  word = pool[Math.floor(Math.random() * pool.length)];
+  position = 0;
+  renderPractice();
+}
+
+function practiceHit() {
+  if (practicePause) return;      // already finished, the next prompt is on its way
+  position++;
+  if (position < word.length) {
+    announce(`Correct. Next letter, ${word[position]}`);
+  } else {
+    score++;
+    announce(kind === 'letter' ? 'Correct' : `You spelled ${word}`);
+    practicePause = setTimeout(() => {
+      nextPrompt();
+      if (mode === 'practice') announce(promptLabel());
+    }, 1100);
+  }
+  renderPractice();
+}
+
+function promptLabel() { return kind === 'letter' ? `Sign the letter ${word}` : `Fingerspell ${word}`; }
+
+function renderPractice() {
+  const letter = word[Math.min(position, word.length - 1)];
+  $('kindLetter').setAttribute('aria-pressed', kind === 'letter');
+  $('kindWord').setAttribute('aria-pressed', kind === 'word');
+  setText($('score'), String(score));
+  setText($('promptTitle'), position >= word.length ? 'Correct!' : kind === 'letter' ? 'Sign this letter' : 'Fingerspell this word');
+  const target = $('target');
+  target.classList.toggle('single', kind === 'letter');
+  target.setAttribute('aria-label', `${word}. ${position >= word.length ? 'Complete' : `Current letter ${letter}`}`);
+  target.replaceChildren(...[...word].map((l, i) => {
+    const span = document.createElement('span');
+    span.textContent = l;
+    span.className = i < position ? 'ok' : i === position ? 'current' : '';
+    return span;
+  }));
+  setText($('hintTitle'), `How to sign ${letter}`);
+  setText($('hintText'), HINTS[letter]);
+  const untrained = knn.count(letter) === 0;
+  $('practiceNotice').hidden = !untrained;
+  if (untrained) {
+    setText($('practiceNoticeText'), `The reader has no samples of ${letter} yet, so it cannot check this sign.`);
+    setText($('goTrainTarget'), `Record ${letter}`);
+  }
+}
+
+function setKind(next) {
+  if (kind === next) return;
+  kind = next;
+  hold.reset();
+  nextPrompt();
+}
+$('kindLetter').onclick = () => setKind('letter');
+$('kindWord').onclick = () => setKind('word');
+$('btnSkip').onclick = () => { hold.reset(); nextPrompt(); announce(promptLabel()); };
+$('goTrainTarget').onclick = () => { const l = currentTarget(); setMode('train', true); selectLetter(l); };
+
+/* ============================================================
+   Training
+   ============================================================ */
+let selected = 'A', recording = false, lastRecorded = 0;
+let take = null;                // { letter, vectors } of the latest recording
+
+const letterButtons = new Map(LETTERS.map(letter => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.append(letter, document.createElement('small'));
+  button.onclick = () => selectLetter(letter);
+  $('letters').append(button);
+  return [letter, button];
+}));
+
+function selectLetter(letter) {
+  stopRecording();
+  selected = letter;
+  renderTraining();
+}
+
+function renderTraining() {
+  for (const [letter, button] of letterButtons) {
+    const n = knn.count(letter);
+    setText(button.lastChild, String(n));
+    button.classList.toggle('has', n > 0);
+    button.setAttribute('aria-pressed', letter === selected);
+    button.setAttribute('aria-label', `${letter}, ${plural(n, 'frame')}`);
+  }
+  const count = knn.count(selected), full = count >= MAX_PER_LETTER;
+  setText($('trainTitle'), `How to sign ${selected}`);
+  setText($('trainHint'), HINTS[selected]);
+  const record = $('record');
+  record.classList.toggle('on', recording);
+  record.disabled = full && !recording;
+  setText(record, recording ? `Recording ${selected}: ${plural(count, 'frame')}`
+    : full ? `${selected} is full (${MAX_PER_LETTER} frames)`
+    : `Hold to record ${selected} (or hold Spacebar)`);
+  $('recBadge').hidden = !recording;
+  setText($('recBadge'), `Recording ${selected}`);
+  $('btnUndo').disabled = !take || recording;
+  setText($('btnDeleteLetter'), `Delete ${selected} samples`);
+  $('btnDeleteLetter').disabled = count === 0;
+  $('btnExport').disabled = $('btnDeleteAll').disabled = knn.total === 0;
+  setText($('dataInfo'), `${plural(knn.total, 'frame')} across ${knn.trained.length} of ${LETTERS.length} letters. Saved automatically in this browser.`);
+
+  const trained = knn.trained.length;
+  $('translateNotice').hidden = trained >= 2;
+  setText($('translateNoticeText'), trained === 0
+    ? 'The reader learns from your own hand, so it needs samples before it can read. Record at least two letters to begin.'
+    : 'Only one letter is recorded, so the reader has nothing to compare it with. Record at least one more.');
+}
+
+function startRecording() {
+  if (recording || mode !== 'train' || knn.count(selected) >= MAX_PER_LETTER) return;
+  if (camState !== 'on' || modelState !== 'ready') {
+    return dataMessage('Recording needs the camera on and the AI model loaded.');
+  }
+  recording = true;
+  lastRecorded = 0;
+  take = { letter: selected, vectors: [] };
+  dataMessage('');
+  renderTraining();
+}
+
+function recordFrame(vector, now) {
+  if (now - lastRecorded < RECORD_GAP_MS) return;
+  lastRecorded = now;
+  if (knn.add(selected, vector)) take.vectors.push(vector);
+  if (knn.count(selected) >= MAX_PER_LETTER) stopRecording();
+  else renderTraining();
+}
+
+function stopRecording() {
+  if (!recording) return;
+  recording = false;
+  const n = take.vectors.length;
+  if (n) {
+    if (save()) dataMessage(`Recorded ${plural(n, 'frame')} of ${take.letter}.`);
+  } else {
+    take = null;
+    dataMessage('Nothing was recorded because no hand was in view.');
+  }
+  renderTraining();
+}
+
+/** Call after any change to the data that did not come from recording. */
+function dataChanged(text) {
+  take = null;
+  smoother.reset();
+  hold.reset();
+  renderTraining();
+  renderPractice();
+  if (save()) dataMessage(text);
+}
+const dataMessage = text => setText($('dataMsg'), text);
+
+const recordButton = $('record');
+recordButton.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  recordButton.setPointerCapture(e.pointerId);
+  startRecording();
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) recordButton.addEventListener(type, stopRecording);
+recordButton.addEventListener('contextmenu', e => e.preventDefault());
+
+/** Space records unless the focused control needs the key for itself. */
+function isRecordKey(e) {
+  if (mode !== 'train' || $('importDialog').open) return false;
+  const el = document.activeElement;
+  if (e.code === 'Enter') return el === recordButton;
+  if (e.code !== 'Space') return false;
+  return !el || el === document.body || el === recordButton || el.id === 'panel-train' || el.id === 'tab-train' || $('letters').contains(el);
+}
+document.addEventListener('keydown', e => {
+  if (!isRecordKey(e)) return;
+  e.preventDefault();
+  if (!e.repeat) startRecording();
+});
+document.addEventListener('keyup', e => {
+  if (e.code !== 'Space' && e.code !== 'Enter') return;
+  if (isRecordKey(e)) e.preventDefault();
+  stopRecording();
+});
+window.addEventListener('blur', stopRecording);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopRecording(); });
+window.addEventListener('pagehide', stopRecording);
+
+$('btnUndo').onclick = () => {
+  if (!take) return;
+  const drop = new Set(take.vectors), { letter } = take;
+  knn.samples.set(letter, knn.samples.get(letter).filter(v => !drop.has(v)));
+  dataChanged(`Removed the last recording of ${letter}.`);
+};
+$('btnDeleteLetter').onclick = () => {
+  if (!confirm(`Delete all ${plural(knn.count(selected), 'frame')} of ${selected}?`)) return;
+  knn.clear(selected);
+  dataChanged(`Deleted the samples of ${selected}.`);
+};
+$('btnDeleteAll').onclick = () => {
+  if (!confirm('Delete all training data? Export it first if you want a copy.')) return;
+  knn.clear();
+  dataChanged('Deleted all training data.');
+};
+
+/* ---------- Save, export, import ---------- */
+function save() {
+  try {
+    localStorage.setItem(DATA_KEY, JSON.stringify(knn));
+    return true;
+  } catch (err) {
+    console.error('Save failed', err);
+    dataMessage('This browser could not save your data. Export it now so you do not lose it.');
+    return false;
+  }
+}
+
+function restore() {
+  try {
+    const value = Number(localStorage.getItem(THRESHOLD_KEY));
+    if (value >= 40 && value <= 95) $('threshold').value = value;
+    const raw = localStorage.getItem(DATA_KEY);
+    if (raw) for (const [letter, v] of parseDataset(JSON.parse(raw)).samples) knn.add(letter, v);
+  } catch (err) {
+    console.error('Restore failed', err);
+    dataMessage('Saved training data could not be read, so you are starting without any.');
+  }
+}
+
+$('btnExport').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(knn)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `asl-training-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  dataMessage(`Exported ${plural(knn.total, 'frame')}.`);
+};
+
+$('btnImport').onclick = () => $('fileInput').click();
+$('fileInput').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';          // lets the same file be chosen again
+  if (!file) return;
+  try {
+    let json;
+    try { json = JSON.parse(await file.text()); }
+    catch { throw new Error('This file is not valid JSON.'); }
+    const { samples, rejected } = parseDataset(json);
+    if (!samples.length) throw new Error('This file has no usable samples.');
+
+    let choice = 'replace';
+    if (knn.total > 0) {
+      setText($('importText'), `The file has ${plural(samples.length, 'frame')}. You already have ${knn.total}.`);
+      choice = await askImport();
+    }
+    if (choice !== 'merge' && choice !== 'replace') return dataMessage('Import cancelled.');
+    if (choice === 'replace') knn.clear();
+
+    // Skip exact copies so importing your own export twice changes nothing.
+    const seen = new Set();
+    for (const [letter, list] of knn.samples) for (const v of list) seen.add(letter + v.join());
+    let added = 0, copies = 0, over = 0;
+    for (const [letter, v] of samples) {
+      const key = letter + v.join();
+      if (seen.has(key)) { copies++; continue; }
+      if (knn.add(letter, v)) { seen.add(key); added++; } else over++;
+    }
+    const notes = [];
+    if (copies) notes.push(`${copies} duplicates skipped`);
+    if (over) notes.push(`${over} skipped over the ${MAX_PER_LETTER}-frame limit`);
+    if (rejected) notes.push(`${rejected} invalid entries skipped`);
+    dataChanged(`Imported ${plural(added, 'frame')}${notes.length ? ` (${notes.join(', ')})` : ''}.`);
+  } catch (err) {
+    dataMessage(`Import failed. ${err.message}`);
+  }
+};
+
+function askImport() {
+  const dialog = $('importDialog');
+  dialog.returnValue = 'cancel';   // Escape leaves this unchanged
+  dialog.showModal();
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+}
+
+/* ============================================================
+   Tabs and settings
+   ============================================================ */
+const MODES = ['translate', 'practice', 'train'];
+function setMode(next, focus = false) {
+  stopRecording();
+  mode = next;
+  hold.reset();
+  for (const m of MODES) {
+    const tab = $(`tab-${m}`), active = m === next;
+    tab.setAttribute('aria-selected', active);
+    tab.tabIndex = active ? 0 : -1;
+    $(`panel-${m}`).hidden = !active;
+    if (active && focus) tab.focus();
+  }
+  if (next === 'practice') nextPrompt();
+  else { clearTimeout(practicePause); practicePause = 0; }
+}
+for (const m of MODES) {
+  $(`tab-${m}`).onclick = () => { if (mode !== m) setMode(m); };
+  $(`tab-${m}`).onkeydown = e => {
+    const i = MODES.indexOf(m);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: MODES.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    setMode(MODES[(to + MODES.length) % MODES.length], true);
+  };
+}
+$('goTrain').onclick = () => setMode('train', true);
+
+function applyThreshold() {
+  threshold = $('threshold').value / 100;
+  setText($('thresholdOut'), `${$('threshold').value}%`);
+}
+$('threshold').oninput = () => {
+  applyThreshold();
+  try { localStorage.setItem(THRESHOLD_KEY, $('threshold').value); } catch { /* setting is optional */ }
+};
+
+$('overlayBtn').onclick = () => { modelState === 'error' ? location.reload() : startCamera(); };
+$('camToggle').onclick = stopCamera;
+
+/* ============================================================
+   Start
+   ============================================================ */
+restore();
+applyThreshold();
+renderTraining();
+renderPractice();
+renderStatus();
+loadModel();
+startCamera();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
